@@ -40,6 +40,7 @@ async def start_pending(
     group_id: str,
     user_id: str,
     self_id: str = "",
+    platform_id: str = "",
 ) -> str:
     """名单里且不是机器人自己，才写 pending 并返回验证说明；否则空串。"""
     # 空名单即关，没写过的群不建码
@@ -55,6 +56,6 @@ async def start_pending(
         _log.debug("[群管] 入群验证跳过 群号=%s 原因=机器人自己", group_id)
         return ""
     code = new_code(store, group_id)
-    await store.put(group_id, user_id, code)
+    await store.put(group_id, user_id, code, platform_id)
     _log.debug("[群管] 入群验证开始 群号=%s 发言人=%s", group_id, user_id)
     return hint_text(code)

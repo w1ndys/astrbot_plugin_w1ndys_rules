@@ -65,4 +65,4 @@ class KeywordPageTest(unittest.IsolatedAsyncioTestCase):
             {"group_id": "", "keyword": "原神", "reply": "好玩"},
         )
         self.assertFalse(ok)
-        self.assertIn("群号", message)
+        self.assertIn("会话 ID", message)

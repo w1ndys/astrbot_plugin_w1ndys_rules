@@ -51,7 +51,7 @@ async def save_keyword(
     group_id = str(payload.get("group_id") or "").strip()
     # 没有群号就不知道这条规则在哪个群生效
     if not group_id:
-        return False, "群号不能是空的。"
+        return False, "群会话 ID 不能是空的。"
     keyword, error = check_keyword(context, str(payload.get("keyword") or ""))
     # 关键词不合法就不写库
     if error:
@@ -70,7 +70,7 @@ async def remove_keyword(store: KeywordStore, payload: dict) -> tuple[bool, str]
     keyword = str(payload.get("keyword") or "").strip()
     # 群号和关键词对不上主键，删不了
     if not group_id:
-        return False, "群号不能是空的。"
+        return False, "群会话 ID 不能是空的。"
     if not keyword:
         return False, "关键词不能是空的。"
     if len(keyword) > KEYWORD_MAX_LEN:

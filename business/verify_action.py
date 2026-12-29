@@ -30,7 +30,7 @@ async def kick_user(event: object, group_id: str, user_id: str) -> bool:
         return False
     try:
         uid = int(user_id)
-        gid = int(group_id)
+        gid = int(_raw_group_id(event, group_id))
     except (TypeError, ValueError):
         # 号码不是整数，协议端收不了
         return False
@@ -55,7 +55,7 @@ async def _set_ban(
         return
     try:
         uid = int(user_id)
-        gid = int(group_id)
+        gid = int(_raw_group_id(event, group_id))
     except (TypeError, ValueError):
         return
     await _call_action(
@@ -176,7 +176,7 @@ async def send_group_plain(event: object, group_id: str, text: str) -> None:
     if not text:
         return
     try:
-        gid = int(group_id)
+        gid = int(_raw_group_id(event, group_id))
     except (TypeError, ValueError):
         return
     await _call_action(event, "send_group_msg", group_id=gid, message=text)
@@ -203,15 +203,12 @@ async def send_verify_prompt(
     """用 send_group_msg 发验证说明，回报里的 message_id 给撤回用。"""
     # 提醒循环带群号；入群通知从当前事件取
     if not group_id:
-        getter = getattr(event, "get_group_id", None)
-        # 残缺事件没有群号方法
-        if callable(getter):
-            group_id = str(getter() or "")
+        group_id = _event_group_id(event)
     # 拿不到群号就发不出去
     if not group_id:
         return ""
     try:
-        gid = int(group_id)
+        gid = int(_raw_group_id(event, group_id))
     except (TypeError, ValueError):
         return ""
     # 有入群 QQ 就先 @，和欢迎语一样
@@ -226,3 +223,22 @@ async def send_verify_prompt(
         event, "send_group_msg", group_id=gid, message=message
     )
     return message_id_from_result(result)
+
+
+def _event_group_id(event: object) -> str:
+    """从事件取适配器原始群号，没有就空串。"""
+    getter = getattr(event, "get_group_id", None)
+    # 残缺事件没有群号方法
+    if not callable(getter):
+        return ""
+    return str(getter() or "")
+
+
+def _raw_group_id(event: object, fallback: str) -> str:
+    """存储键可能是会话 ID，协议调用要用事件上的原始群号，缺了才回退。"""
+    raw = _event_group_id(event)
+    # 群事件优先用原始群号，会话 ID 不能直接喂给 OneBot
+    if raw:
+        return raw
+    # 测试桩或私聊事件没有原始群号时保留旧行为
+    return fallback

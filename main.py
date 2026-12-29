@@ -61,8 +61,8 @@ from .business.forbidden_trigger_page import (
     save_trigger,
 )
 from .business.group_card import handle_group_card
+from .business.group_session import build_group_umo, is_group_umo, resolve_group_ref
 from .business.group_name_page import (
-    list_group_names,
     pull_group_names,
     save_group_names,
 )
@@ -99,6 +99,8 @@ from .data.forbidden_log_store import ForbiddenLogStore
 from .data.forbidden_mute_store import ForbiddenMuteStore
 from .data.forbidden_store import ForbiddenStore
 from .data.group_name_store import GroupNameStore
+from .data.group_migration import migrate_legacy_group_keys
+from .data.group_ref_store import GroupRefStore
 from .data.invite_store import InviteStore
 from .data.keyword_store import KeywordStore
 from .data.setting_store import SettingStore
@@ -116,6 +118,7 @@ from .entity.constants import (
     VERIFY_JOIN_MUTE_SECONDS,
     VERIFY_REMIND_TICK_SECONDS,
 )
+from .entity.group_session import GroupRef
 
 
 class RulesPlugin(Star):
@@ -128,6 +131,14 @@ class RulesPlugin(Star):
 
         self.config = config
         db_path = Path(StarTools.get_data_dir()) / DB_FILE_NAME
+        # 旧库先按群号迁移到 snowluma 群会话 ID，后续各表启动读到的就是新键
+        migrated = migrate_legacy_group_keys(db_path)
+        self.group_refs = GroupRefStore(db_path)
+        for ref in migrated:
+            self.group_refs.remember_sync(ref)
+        # 有旧数据迁出时打一条汇总，方便部署后核对
+        if migrated:
+            logger.info("[群管] 已把 %s 个旧群号迁成会话 ID", len(migrated))
         self.keywords = KeywordStore(db_path)
         self.forbidden = ForbiddenStore(db_path)
         self.forbidden_logs = ForbiddenLogStore(db_path)
@@ -146,9 +157,15 @@ class RulesPlugin(Star):
         # 配置改存库：空表才从 schema 导入一次，之后热路径只读 self.settings
         self.setting_store = SettingStore(db_path)
         self.setting_store.import_if_empty(get_settings(config))
+        # 首次从 schema 导入的旧名单也要迁成群会话 ID，再读内存快照
+        extra = migrate_legacy_group_keys(db_path)
+        for ref in extra:
+            self.group_refs.remember_sync(ref)
         self.settings = self.setting_store.load_dict()
         # 提醒循环没有真实事件，发群消息要用这里记下的 OneBot。
         self._onebot = None
+        # 多平台时按平台实例 ID 记住各自的 OneBot 客户端
+        self._bots: dict[str, object] = {}
         self._remind_task = None
         # 环境提醒任务：缺依赖时等平台起来再私聊管理员。
         self._env_notice_task = None
@@ -188,22 +205,22 @@ class RulesPlugin(Star):
 
     async def _tick_reminds(self, now_ts: int = 0) -> None:
         """扫到期的人，发新码并撤回上一条。没有 bot 就等下次事件再记。"""
-        bot = self._onebot
-        # 还没见过任何事件，发不了群消息
-        if bot is None:
-            return
         # 测试可以传入固定时间；线上用当前 unix 秒
         if now_ts <= 0:
             now_ts = int(time.time())
-        event = _BotEvent(bot)
-        for group_id, user_id in self.verify.list_due(now_ts):
+        for group_key, user_id in self.verify.list_due(now_ts):
+            raw_group, bot = self._reminder_target(group_key)
+            # 找不到平台客户端或原始群号就没法发提醒
+            if bot is None or not raw_group:
+                continue
+            event = _BotEvent(bot, raw_group)
             try:
                 await send_due_remind(
-                    self.verify, event, group_id, user_id, now_ts
+                    self.verify, event, group_key, user_id, now_ts
                 )
             except Exception:  # noqa: BLE001 - 一个人失败不影响别人
                 # 这个人这一拍跳过，其余到期的人继续发
-                logger.exception("[群管] 给 %s/%s 发验证提醒失败", group_id, user_id)
+                logger.exception("[群管] 给 %s/%s 发验证提醒失败", group_key, user_id)
                 continue
 
     def _remember_bot(self, event: object) -> None:
@@ -213,6 +230,75 @@ class RulesPlugin(Star):
         if bot is None:
             return
         self._onebot = bot
+        # 按平台实例记一份，多适配器时提醒和回补要各找各的客户端
+        platform_id = _event_text(event, "get_platform_id")
+        if platform_id:
+            bots = getattr(self, "_bots", None)
+            # 旧测试桩没建字典时补一个
+            if bots is None:
+                self._bots = {}
+                bots = self._bots
+            bots[platform_id] = bot
+
+    async def _remember_group(self, event: object) -> GroupRef | None:
+        """解析并记住群会话身份，给后台提醒和日志回补留原始群号。"""
+        ref = resolve_group_ref(event)
+        # 测试桩没有平台标识或宿主会话，交给入口回退原始群号
+        if ref is None:
+            return None
+        store = getattr(self, "group_refs", None)
+        # 旧测试桩没建映射表时只返回解析结果
+        if store is not None:
+            await store.remember(ref)
+        return ref
+
+    def _raw_group_of(self, group_key: str) -> str:
+        """按群会话 ID 取原始群号，找不到返回空串。"""
+        store = getattr(self, "group_refs", None)
+        # 旧测试桩没有映射表
+        if store is None:
+            return ""
+        ref = store.get(group_key)
+        # 没记录过这个群就没有原始群号
+        if ref is None:
+            return ""
+        return ref.group_id
+
+    def _bot_for_platform(self, platform_id: str) -> object | None:
+        """按平台实例 ID 找 OneBot 客户端，找不到回退最近记下的那个。"""
+        bots = getattr(self, "_bots", None) or {}
+        # 群事件已经见过这个平台，直接用记下的客户端
+        if platform_id and bots.get(platform_id) is not None:
+            return bots[platform_id]
+        manager = getattr(getattr(self, "context", None), "platform_manager", None)
+        insts = getattr(manager, "platform_insts", None) or []
+        for platform in insts:
+            meta_getter = getattr(platform, "meta", None)
+            meta = meta_getter() if callable(meta_getter) else getattr(platform, "metadata", None)
+            # 平台实例 ID 对不上就不是这个客户端
+            if str(getattr(meta, "id", "") or "") != platform_id:
+                continue
+            client = _onebot_client_of(platform)
+            # 这个平台不是 OneBot，换下一个
+            if client is None:
+                return None
+            self._bots = bots
+            bots[platform_id] = client
+            self._onebot = client
+            return client
+        return getattr(self, "_onebot", None)
+
+    def _reminder_target(self, group_key: str) -> tuple[str, object | None]:
+        """给到期群找 OneBot 客户端和原始群号。"""
+        store = getattr(self, "group_refs", None)
+        ref = store.get(group_key) if store is not None else None
+        # 有映射就按平台找客户端，原始群号用映射里的
+        if ref is not None:
+            return ref.group_id, self._bot_for_platform(ref.platform_id)
+        # 旧测试桩或还没映射的旧行：数字键当原始群号用，客户端回退最近记下的
+        if group_key.isdigit():
+            return group_key, getattr(self, "_onebot", None)
+        return "", None
 
     def _ensure_onebot(self) -> object:
         """已记下的优先；没有就从平台适配器取，给 Pages 拉取用。"""
@@ -674,22 +760,38 @@ class RulesPlugin(Star):
         """逐群拉成员资料再回补。某一群失败只记下来，其余群继续。"""
         updated = 0
         failed = []
-        for group_id in groups:
-            number = _group_number(group_id)
+        for group_key in groups:
+            store = getattr(self, "group_refs", None)
+            ref = store.get(group_key) if store is not None else None
+            # 会话 ID 有映射就能拿到原始群号，旧数字键当原始群号兜底
+            raw_group = ref.group_id if ref is not None else group_key
+            number = _group_number(raw_group)
             # 群号不是数字，协议端拉不了这一群
             if number is None:
-                failed.append({"group_id": group_id, "reason": "群号不是数字。"})
+                failed.append(
+                    {"group_id": group_key, "reason": "找不到这个群的原始群号。"}
+                )
+                continue
+            target_bot = bot
+            # 多平台时按会话所属平台选客户端
+            if ref is not None:
+                target_bot = self._bot_for_platform(ref.platform_id) or bot
+            # 平台客户端都没有就没法拉成员
+            if target_bot is None:
+                failed.append(
+                    {"group_id": group_key, "reason": "没有可用的 OneBot 客户端。"}
+                )
                 continue
             raw = await call_result(
-                _BotEvent(bot), "get_group_member_list", group_id=number
+                _BotEvent(target_bot), "get_group_member_list", group_id=number
             )
             # 这一群拉不到，成员昵称保持空，继续下一群
             if raw is None:
                 failed.append(
-                    {"group_id": group_id, "reason": "群成员资料拉取失败。"}
+                    {"group_id": group_key, "reason": "群成员资料拉取失败。"}
                 )
                 continue
-            updated += await backfill_group(self.forbidden_logs, group_id, raw)
+            updated += await backfill_group(self.forbidden_logs, group_key, raw)
         return updated, failed
 
     async def page_whitelist_add(self):
@@ -815,10 +917,11 @@ class RulesPlugin(Star):
         )
 
     async def page_group_name_list(self):
-        """WebUI：读已保存的群号到群名。"""
+        """WebUI：合并宿主会话名称和插件保存的群名，键是群会话 ID。"""
         from astrbot.api.web import json_response
 
-        return json_response(list_group_names(self.group_names))
+        items = await self._group_name_items()
+        return json_response({"items": items})
 
     async def page_group_name_pull(self):
         """WebUI：调一次 get_group_list，不写库。"""
@@ -845,16 +948,110 @@ class RulesPlugin(Star):
         return json_response({"message": message})
 
     async def _pull_group_names(self) -> tuple:
-        """用 OneBot 拉群列表。没有事件时从适配器取客户端。失败不写库。"""
-        bot = self._ensure_onebot()
+        """遍历 OneBot 平台实例拉群列表，把群号换成各平台的群会话 ID。"""
+        targets = self._onebot_platform_targets()
         # 适配器也没有，页面只能等机器人上线
-        if bot is None:
+        if not targets:
             return False, "还没有 OneBot，等机器人进过群后再拉。"
-        raw = await call_result(_BotEvent(bot), "get_group_list")
-        # 超时或适配器抛错
-        if raw is None:
+        items = []
+        any_ok = False
+        for platform_id, bot in targets:
+            raw = await call_result(_BotEvent(bot), "get_group_list")
+            # 一个平台失败不影响其他平台
+            if raw is None:
+                continue
+            any_ok = True
+            result = pull_group_names(raw)
+            for item in result.get("items", []):
+                umo = build_group_umo(platform_id, str(item.get("group_id") or ""))
+                items.append({"group_id": umo, "group_name": item.get("group_name", "")})
+        # 所有平台都拉不到就报失败
+        if not any_ok:
             return False, "拉取群列表失败。"
-        return True, pull_group_names(raw)
+        return True, {"items": items}
+
+    def _onebot_platform_targets(self) -> list[tuple[str, object]]:
+        """列出所有能调 OneBot 的平台实例及其实例 ID。"""
+        targets = []
+        manager = getattr(getattr(self, "context", None), "platform_manager", None)
+        insts = getattr(manager, "platform_insts", None) or []
+        for platform in insts:
+            client = _onebot_client_of(platform)
+            # 不是 OneBot 的平台不拉群列表
+            if client is None:
+                continue
+            meta_getter = getattr(platform, "meta", None)
+            meta = meta_getter() if callable(meta_getter) else getattr(platform, "metadata", None)
+            platform_id = str(getattr(meta, "id", "") or "snowluma")
+            # 页面拉取成功后也记下客户端，后续回补可直接复用
+            if getattr(self, "_onebot", None) is None:
+                self._onebot = client
+            targets.append((platform_id, client))
+        # 旧测试桩只挂了 _onebot，没有平台实例列表
+        if not targets and getattr(self, "_onebot", None) is not None:
+            targets.append(("snowluma", self._onebot))
+        return targets
+
+    async def _group_name_items(self) -> list[dict]:
+        """群会话 ID 到展示名：宿主别名优先，插件保存名兜底。"""
+        saved = self.group_names.as_map()
+        names: dict[str, str] = {}
+        aliases = await self._host_umo_aliases()
+        for umo, alias in aliases.items():
+            # 只展示群会话，私聊会话不混进群配置页
+            if not is_group_umo(umo):
+                continue
+            names[umo] = alias
+        for umo in self._configured_group_keys():
+            names.setdefault(umo, saved.get(umo, ""))
+        for umo, saved_name in saved.items():
+            # 已保存但宿主没别名的群也要列出来
+            if umo not in names or not names[umo]:
+                names[umo] = saved_name
+        return [
+            {"group_id": umo, "group_name": names.get(umo) or ""}
+            for umo in sorted(names)
+        ]
+
+    async def _host_umo_aliases(self) -> dict[str, str]:
+        """读 AstrBot umo_aliases，失败只回退空表，不影响页面打开。"""
+        context = getattr(self, "context", None)
+        get_db = getattr(context, "get_db", None)
+        # 旧宿主或测试桩没有会话别名库
+        if not callable(get_db):
+            return {}
+        try:
+            aliases = await get_db().get_umo_aliases(None)
+        except Exception:  # noqa: BLE001 - 名称只用于展示
+            return {}
+        result = {}
+        for alias in aliases or []:
+            umo = str(getattr(alias, "umo", "") or "")
+            # 空会话串对不上任何群
+            if not umo:
+                continue
+            user_alias = str(getattr(alias, "user_alias", "") or "").strip()
+            auto_name = str(getattr(alias, "auto_name", "") or "").strip()
+            result[umo] = user_alias or auto_name or umo
+        return result
+
+    def _configured_group_keys(self) -> list[str]:
+        """当前配置名单里出现过的群会话 ID。"""
+        keys = []
+        settings = getattr(self, "settings", None) or {}
+        for key in (
+            "keyword_groups",
+            "forbidden_groups",
+            "welcome_groups",
+            "verify_groups",
+            "invite_groups",
+            "forbidden_block_group_card_groups",
+        ):
+            value = settings.get(key)
+            # 不是列表就当没有配置
+            if isinstance(value, list):
+                keys.extend(str(item).strip() for item in value if str(item).strip())
+        return keys
 
     def _register_invite_pages(self) -> None:
         """注册邀请树查询接口。旧 AstrBot 没有这套 API 就跳过。"""
@@ -915,9 +1112,11 @@ class RulesPlugin(Star):
     async def on_group_message(self, event: AstrMessageEvent):
         """群消息：群名片拦截、管理命令、违禁词、关键词。命中后都要停 LLM。"""
         self._remember_bot(event)
-        group_id = _group_id_of(event)
-        # 拿不到群号就不是群消息，交给别的处理器
-        if not group_id:
+        ref = await self._remember_group(event)
+        # 业务只认规范群会话 ID，测试桩缺平台字段时回退旧群号
+        group_key = ref.umo if ref is not None else _group_id_of(event)
+        # 拿不到群身份就不是群消息，交给别的处理器
+        if not group_key:
             return
         text = await resolve_audit_text(event, event.message_str or "")
 
@@ -925,14 +1124,14 @@ class RulesPlugin(Star):
         if message_has_image(event):
             logger.debug(
                 "[群管] 群消息带图 群号=%s 发言人=%s 字数=%s",
-                group_id,
+                group_key,
                 _sender_id_of(event),
                 len(text),
             )
         handled, reply = await handle_group_card(
             self.settings,
             event,
-            group_id,
+            group_key,
             log_store=self.forbidden_logs,
             whitelist=getattr(self, "whitelist", None),
             blacklist=getattr(self, "blacklist", None),
@@ -952,7 +1151,7 @@ class RulesPlugin(Star):
             handled, reply = await handle_admin_command(
                 self.welcome,
                 event,
-                group_id,
+                group_key,
                 text,
             )
             # 管理命令无论有没有回包都要停 LLM，避免带前缀时模型再接一句
@@ -966,7 +1165,7 @@ class RulesPlugin(Star):
             self.settings,
             self.forbidden,
             event,
-            group_id,
+            group_key,
             text,
             self._using_provider,
             log_store=self.forbidden_logs,
@@ -983,7 +1182,7 @@ class RulesPlugin(Star):
             _stop_llm(event)
             return
         # 入群验证只认私聊交码，群消息不再当交码
-        reply = pick_reply(self.keywords, self.settings, group_id, text)
+        reply = pick_reply(self.keywords, self.settings, group_key, text)
 
         # 没命中就静默放过，让消息继续走后面的流程
         if not reply:
@@ -998,8 +1197,14 @@ class RulesPlugin(Star):
         """私聊交码。不是待验证就放过，让别的插件和模型继续。"""
         self._remember_bot(event)
         text = event.message_str or ""
+        platform_id = _event_text(event, "get_platform_id")
         handled, reply, passed_group = await handle_verify_private(
-            self.verify, event, _sender_id_of(event), text
+            self.verify,
+            event,
+            _sender_id_of(event),
+            text,
+            platform_id=platform_id,
+            raw_group_lookup=self._raw_group_of,
         )
         # 这个人没有 pending，不当验证私聊
         if not handled:
@@ -1017,9 +1222,10 @@ class RulesPlugin(Star):
     async def on_group_increase(self, event: AstrMessageEvent):
         """群成员增加：入群不发欢迎语，只在开了验证时发说明。空通知也要停 LLM。"""
         self._remember_bot(event)
-        group_id = _group_id_of(event)
-        # 拿不到群号就不是群通知
-        if not group_id:
+        ref = await self._remember_group(event)
+        group_key = ref.umo if ref is not None else _group_id_of(event)
+        # 拿不到群身份就不是群通知
+        if not group_key:
             return
         # 普通群消息、退群、禁言都不走入群文案
         if not is_group_increase(event):
@@ -1032,25 +1238,26 @@ class RulesPlugin(Star):
             self.invite,
             self.settings,
             event,
-            group_id,
+            group_key,
             user_id,
             _self_id_of(event),
         )
         verify = await start_pending(
             self.verify,
             self.settings,
-            group_id,
+            group_key,
             user_id,
             _self_id_of(event),
+            platform_id=ref.platform_id if ref is not None else "",
         )
         # 开了验证就只禁言和发验证码，欢迎语等通过后私聊
         if verify:
-            await mute_user(event, group_id, user_id, VERIFY_JOIN_MUTE_SECONDS)
+            await mute_user(event, group_key, user_id, VERIFY_JOIN_MUTE_SECONDS)
             mid = await send_verify_prompt(event, user_id, verify)
             # 没拿到消息 ID 也先让人去私聊交码
             if not mid:
                 return
-            await self.verify.set_prompt_message_id(group_id, user_id, mid)
+            await self.verify.set_prompt_message_id(group_key, user_id, mid)
             return
         # 没开验证也不往群里发欢迎语
         return
@@ -1058,9 +1265,10 @@ class RulesPlugin(Star):
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)
     async def on_group_decrease(self, event: AstrMessageEvent):
         """群成员减少：有 pending 就删行。空通知也要停 LLM。"""
-        group_id = _group_id_of(event)
-        # 拿不到群号就不是群通知
-        if not group_id:
+        ref = await self._remember_group(event)
+        group_key = ref.umo if ref is not None else _group_id_of(event)
+        # 拿不到群身份就不是群通知
+        if not group_key:
             return
         # 入群、普通消息、禁言都不走退群清理
         if not is_group_decrease(event):
@@ -1068,8 +1276,8 @@ class RulesPlugin(Star):
         # 退群通知没有文本，不拦住的话模型可能对空事件乱回
         _stop_llm(event)
         user_id = _sender_id_of(event)
-        prompt_id = self.verify.get_prompt_message_id(group_id, user_id)
-        dropped = await drop_pending(self.verify, group_id, user_id)
+        prompt_id = self.verify.get_prompt_message_id(group_key, user_id)
+        dropped = await drop_pending(self.verify, group_key, user_id)
         # 本来就没有 pending，没有提示可撤
         if not dropped:
             return
@@ -1078,9 +1286,10 @@ class RulesPlugin(Star):
     @filter.event_message_type(filter.EventMessageType.GROUP_MESSAGE)
     async def on_group_unmute(self, event: AstrMessageEvent):
         """其他管理员解禁：待验证的人视为通过。空通知也要停 LLM。"""
-        group_id = _group_id_of(event)
-        # 拿不到群号就不是群通知
-        if not group_id:
+        ref = await self._remember_group(event)
+        group_key = ref.umo if ref is not None else _group_id_of(event)
+        # 拿不到群身份就不是群通知
+        if not group_key:
             return
         # 机器人自己解禁、到期、新禁言都不算通过
         if not is_admin_unmute(event, _self_id_of(event)):
@@ -1088,12 +1297,12 @@ class RulesPlugin(Star):
         # 解禁通知没有文本，不拦住的话模型可能对空事件乱回
         _stop_llm(event)
         user_id = _sender_id_of(event)
-        prompt_id = self.verify.get_prompt_message_id(group_id, user_id)
-        dropped = await drop_pending(self.verify, group_id, user_id)
+        prompt_id = self.verify.get_prompt_message_id(group_key, user_id)
+        dropped = await drop_pending(self.verify, group_key, user_id)
         # 有 pending 才算验证通过：先撤回入群提示，再发这一群的欢迎语，最后报通过
         if dropped:
             await recall_message_id(event, prompt_id)
-            welcome = _welcome_text(self, group_id)
+            welcome = _welcome_text(self, group_key)
             # 管理员在群里解禁，欢迎语也发回这个群，不进私聊
             if welcome:
                 yield _join_at_text(event, user_id, welcome)
@@ -1104,7 +1313,7 @@ class RulesPlugin(Star):
             getattr(self, "whitelist", None),
             getattr(self, "blacklist", None),
             getattr(self, "forbidden_mutes", None),
-            group_id,
+            group_key,
             user_id,
         )
         # 没有违禁禁言标记就不说话，避免把普通解禁当成加白
@@ -1286,10 +1495,15 @@ def _group_number(group_id: str):
 
 
 class _BotEvent:
-    """提醒循环没有真实 AstrBot 事件，只借用记下的 OneBot。"""
+    """提醒循环没有真实 AstrBot 事件，只借用记下的 OneBot 和原始群号。"""
 
-    def __init__(self, bot: object) -> None:
+    def __init__(self, bot: object, group_id: str = "") -> None:
         self.bot = bot
+        self.group_id = group_id
+
+    def get_group_id(self) -> str:
+        """返回这一拍要操作的原始群号。"""
+        return self.group_id
 
 
 def _onebot_client_of(platform: object) -> object:
@@ -1430,12 +1644,12 @@ def _join_at_text(event: object, user_id: str, text: str):
 
 
 async def _with_group(event: object, handler) -> str:
-    """配置类工具只能在群里用。handler 拿群号，可以同步或异步。"""
-    group_id = _group_id_of(event)
-    # 私聊没有群号，规则没有生效的群
-    if not group_id:
+    """配置类工具只能在群里用。handler 拿群会话 ID，可以同步或异步。"""
+    group_key = _group_key_of(event)
+    # 私聊没有群身份，规则没有生效的群
+    if not group_key:
         return ONLY_IN_GROUP
-    result = handler(group_id)
+    result = handler(group_key)
     # 查询类工具直接返回字符串，写操作返回协程
     if isinstance(result, str):
         return result
@@ -1453,6 +1667,28 @@ def _group_id_of(event: object) -> str:
     if not value:
         return ""
     return str(value)
+
+
+def _group_key_of(event: object) -> str:
+    """业务用的群键：真实事件用规范群 UMO，测试桩缺平台字段时回退群号。"""
+    ref = resolve_group_ref(event)
+    # 能解析出规范 UMO 就统一用它
+    if ref is not None:
+        return ref.umo
+    return _group_id_of(event)
+
+
+def _event_text(event: object, method_name: str) -> str:
+    """安全读取事件上的标识字段，异常或缺失当空串。"""
+    getter = getattr(event, method_name, None)
+    # 测试桩或残缺事件没有这个方法
+    if not callable(getter):
+        return ""
+    try:
+        value = getter()
+    except (TypeError, ValueError):
+        return ""
+    return str(value or "").strip()
 
 
 def _sender_id_of(event: object) -> str:

@@ -147,9 +147,9 @@ function nameDraftItems(names: NameMap): GroupNameItem[] {
 function makeColumns(onToggle: ToggleFeature, onRemove: RemoveGroup, names: NameMap): SettingsColumns {
   // 群号列 + 群名列 + 功能勾选列 + 删除。
   const columns: SettingsColumns = [
-    { title: "群号", dataIndex: "groupId", key: "groupId" },
+    { title: "会话 ID", dataIndex: "groupId", key: "groupId" },
     {
-      title: "群名",
+      title: "名称",
       key: "groupName",
       render: (_value: unknown, row: SettingsRow) => names[row.groupId] || "",
     },
@@ -214,7 +214,7 @@ function addRow(
   const groupId = rawId.trim();
   // 没填群号就没法建行
   if (!groupId) {
-    notice.error("先填群号。");
+    notice.error("先填群会话 ID。");
     return;
   }
   // 同一群只保留一行，避免勾选对不上
@@ -328,12 +328,12 @@ function GroupTable(props: GroupTableProps) {
   return (
     <>
       <p className="hint">
-        按群号一行勾选要开的功能，保存写成各功能名单。没出现的群就是全关。飞书 webhook 也在本页改。群名只展示；点「拉取群名」填草稿，「保存群名」才写入映射表。欢迎语和关键词页读同一张表。
+        按群会话 ID（例如 snowluma:GroupMessage:群号）一行勾选要开的功能，保存写成各功能名单。没出现的群就是全关。飞书 webhook 也在本页改。名称优先读 AstrBot 会话别名，点「拉取群名」可从 OneBot 补一份草稿，「保存群名」写入本插件映射表。欢迎语和关键词页读同一张表。
       </p>
       <Space wrap style={{ marginBottom: 16 }}>
         <Input
           style={{ width: 220 }}
-          placeholder="输入群号后点添加"
+          placeholder="输入群会话 ID 后点添加"
           value={props.newGroupId}
           onChange={(event) => props.setNewGroupId(event.target.value)}
         />

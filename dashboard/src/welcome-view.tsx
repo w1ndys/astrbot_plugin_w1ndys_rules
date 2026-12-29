@@ -125,9 +125,9 @@ export function WelcomeView() {
   }
 
   const columns: WelcomeColumns = [
-    { title: "群号", dataIndex: "group_id", key: "group_id", width: 160 },
+    { title: "会话 ID", dataIndex: "group_id", key: "group_id", width: 220 },
     {
-      title: "群名",
+      title: "名称",
       key: "group_name",
       render: (_value: unknown, row: WelcomeRow) => names[row.group_id] || "",
     },
@@ -157,7 +157,7 @@ export function WelcomeView() {
       <Space wrap style={{ marginBottom: 16 }}>
         <Input
           style={{ width: 180 }}
-          placeholder="按群号过滤，空则全部"
+          placeholder="按会话 ID 过滤，空则全部"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
@@ -173,7 +173,7 @@ export function WelcomeView() {
       <Space wrap style={{ marginBottom: 16 }} align="start">
         <Input
           style={{ width: 140 }}
-          placeholder="群号"
+          placeholder="群会话 ID"
           value={groupId}
           onChange={(event) => setGroupId(event.target.value)}
         />

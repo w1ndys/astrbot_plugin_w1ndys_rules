@@ -190,9 +190,9 @@ export function InviteView() {
   }
 
   const columns: InviteColumns = [
-    { title: "群号", dataIndex: "group_id", key: "group_id", width: 140 },
+    { title: "会话 ID", dataIndex: "group_id", key: "group_id", width: 220 },
     {
-      title: "群名",
+      title: "名称",
       key: "group_name",
       render: (_value: unknown, row: InviteEdgeRow) => names[row.group_id] || "",
     },

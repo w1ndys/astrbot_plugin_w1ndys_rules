@@ -48,7 +48,7 @@ class WelcomePageTest(unittest.IsolatedAsyncioTestCase):
             self.store, {"group_id": "", "content": "欢迎"}
         )
         self.assertFalse(ok)
-        self.assertIn("群号", message)
+        self.assertIn("会话 ID", message)
 
     async def test_remove_restores_inherit(self) -> None:
         await self.store.set_content("123", "本群欢迎")

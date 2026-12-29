@@ -14,6 +14,7 @@ from .db import connect, create_table
 CREATE_TABLE_SQL = """
 CREATE TABLE IF NOT EXISTS verify_pending (
     group_id TEXT NOT NULL,
+    platform_id TEXT NOT NULL DEFAULT '',
     user_id TEXT NOT NULL,
     code TEXT NOT NULL,
     created_at TEXT NOT NULL,
@@ -39,6 +40,8 @@ class VerifyStore:
         self._next_remind: dict[tuple[str, str], int] = {}
         # 已发出的群内提醒次数。入群时 0，用来算下一档间隔。
         self._remind_counts: dict[tuple[str, str], int] = {}
+        # 待验证成员所属平台实例，私聊交码时不能拿别的平台的 pending 来匹配。
+        self._platforms: dict[tuple[str, str], str] = {}
         db_path.parent.mkdir(parents=True, exist_ok=True)
         self._setup()
         self._load_snapshot()
@@ -50,6 +53,7 @@ class VerifyStore:
             create_table(conn, CREATE_TABLE_SQL)
             self._ensure_prompt_column(conn)
             self._ensure_remind_columns(conn)
+            self._ensure_platform_column(conn)
         finally:
             conn.close()
 
@@ -87,13 +91,29 @@ class VerifyStore:
             )
         conn.commit()
 
+    def _ensure_platform_column(self, conn: object) -> None:
+        """旧表补平台列；从旧群号迁来的行回填 snowluma。"""
+        names = self._table_columns(conn)
+        # 新库建表时已经有这一列
+        if "platform_id" not in names:
+            conn.execute(
+                "ALTER TABLE verify_pending "
+                "ADD COLUMN platform_id TEXT NOT NULL DEFAULT ''"
+            )
+        # 迁移进来的会话 ID 带上平台前缀，回填平台实例
+        conn.execute(
+            "UPDATE verify_pending SET platform_id = 'snowluma' "
+            "WHERE platform_id = '' AND group_id LIKE 'snowluma:GroupMessage:%'"
+        )
+        conn.commit()
+
     def _load_snapshot(self) -> None:
         """把整张表读进内存。空码当没有这条，避免把人误判成待验证。"""
         conn = connect(self.db_path)
         try:
             rows = conn.execute(
                 "SELECT group_id, user_id, code, prompt_message_id, "
-                "next_remind_at, remind_count "
+                "next_remind_at, remind_count, platform_id "
                 "FROM verify_pending"
             ).fetchall()
         finally:
@@ -102,6 +122,7 @@ class VerifyStore:
         prompts: dict[tuple[str, str], str] = {}
         next_remind: dict[tuple[str, str], int] = {}
         counts: dict[tuple[str, str], int] = {}
+        platforms: dict[tuple[str, str], str] = {}
         for row in rows:
             code = str(row[2])
             # 坏数据没有码，不能拿来判定包含匹配
@@ -116,10 +137,12 @@ class VerifyStore:
             if count < 0:
                 count = 0
             counts[key] = count
+            platforms[key] = str(row[6] or "")
         self._codes = codes
         self._prompt_ids = prompts
         self._next_remind = next_remind
         self._remind_counts = counts
+        self._platforms = platforms
 
     def get_code(self, group_id: str, user_id: str) -> str:
         """取这个人在本群的待验证码。不是 pending 返回空串。"""
@@ -152,12 +175,17 @@ class VerifyStore:
         due.sort()
         return due
 
-    def list_by_user(self, user_id: str) -> list[tuple[str, str, str]]:
+    def list_by_user(
+        self, user_id: str, platform_id: str = ""
+    ) -> list[tuple[str, str, str]]:
         """这个人所有待验证群。每项是 (群号, 码, 提示消息 ID)，按群号排。"""
         rows: list[tuple[str, str, str]] = []
         for (gid, uid), code in self._codes.items():
             # 只收这个人，别的 QQ 的 pending 不参与私聊匹配
             if uid != user_id:
+                continue
+            # 已知私聊平台时只匹配同一平台，避免跨平台撞用户号
+            if platform_id and self._platforms.get((gid, uid), "") not in ("", platform_id):
                 continue
             prompt = self._prompt_ids.get((gid, uid), "")
             rows.append((gid, code, prompt))
@@ -182,12 +210,18 @@ class VerifyStore:
                 return True
         return False
 
-    async def put(self, group_id: str, user_id: str, code: str) -> None:
+    async def put(
+        self, group_id: str, user_id: str, code: str, platform_id: str = ""
+    ) -> None:
         """写入或覆盖这个人的待验证码。再入群会换新码。"""
         async with self._lock:
-            await asyncio.to_thread(self._put_sync, group_id, user_id, code)
+            await asyncio.to_thread(
+                self._put_sync, group_id, user_id, code, platform_id
+            )
 
-    def _put_sync(self, group_id: str, user_id: str, code: str) -> None:
+    def _put_sync(
+        self, group_id: str, user_id: str, code: str, platform_id: str = ""
+    ) -> None:
         """同步写库并更新快照，给 to_thread 用。"""
         stamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         next_at = int(time.time()) + VERIFY_REMIND_INTERVAL_MINUTES * 60
@@ -195,15 +229,16 @@ class VerifyStore:
         try:
             conn.execute(
                 "INSERT INTO verify_pending("
-                "group_id, user_id, code, created_at, prompt_message_id, "
+                "group_id, platform_id, user_id, code, created_at, prompt_message_id, "
                 "next_remind_at, remind_count"
-                ") VALUES (?, ?, ?, ?, '', ?, 0) "
+                ") VALUES (?, ?, ?, ?, ?, '', ?, 0) "
                 "ON CONFLICT(group_id, user_id) DO UPDATE SET "
+                "platform_id = excluded.platform_id, "
                 "code = excluded.code, created_at = excluded.created_at, "
                 "prompt_message_id = '', "
                 "next_remind_at = excluded.next_remind_at, "
                 "remind_count = 0",
-                (group_id, user_id, code, stamp, next_at),
+                (group_id, platform_id, user_id, code, stamp, next_at),
             )
             conn.commit()
         finally:
@@ -213,6 +248,7 @@ class VerifyStore:
         self._prompt_ids[key] = ""
         self._next_remind[key] = next_at
         self._remind_counts[key] = 0
+        self._platforms[key] = platform_id
 
     async def delete(self, group_id: str, user_id: str) -> None:
         """删掉 pending。通过、拒绝、退群都走这里。本来没有也算成功。"""
@@ -235,6 +271,7 @@ class VerifyStore:
         self._prompt_ids.pop(key, None)
         self._next_remind.pop(key, None)
         self._remind_counts.pop(key, None)
+        self._platforms.pop(key, None)
 
     async def set_prompt_message_id(
         self, group_id: str, user_id: str, message_id: str

@@ -128,9 +128,9 @@ export function KeywordsView() {
   }
 
   const columns: KeywordColumns = [
-    { title: "群号", dataIndex: "group_id", key: "group_id" },
+    { title: "会话 ID", dataIndex: "group_id", key: "group_id" },
     {
-      title: "群名",
+      title: "名称",
       key: "group_name",
       render: (_value: unknown, row: KeywordRow) => names[row.group_id] || "",
     },
@@ -155,7 +155,7 @@ export function KeywordsView() {
       <Space wrap style={{ marginBottom: 16 }}>
         <Input
           style={{ width: 180 }}
-          placeholder="按群号过滤，空则全部"
+          placeholder="按会话 ID 过滤，空则全部"
           value={filter}
           onChange={(event) => setFilter(event.target.value)}
         />
@@ -169,7 +169,7 @@ export function KeywordsView() {
         </Button>
       </Space>
       <Space wrap style={{ marginBottom: 16 }}>
-        <Input style={{ width: 140 }} placeholder="群号" value={groupId} onChange={(event) => setGroupId(event.target.value)} />
+        <Input style={{ width: 220 }} placeholder="群会话 ID" value={groupId} onChange={(event) => setGroupId(event.target.value)} />
         <Input style={{ width: 160 }} placeholder="关键词" value={keyword} onChange={(event) => setKeyword(event.target.value)} />
         <Input style={{ width: 220 }} placeholder="回复" value={reply} onChange={(event) => setReply(event.target.value)} />
         <Button type="primary" onClick={saveRow}>

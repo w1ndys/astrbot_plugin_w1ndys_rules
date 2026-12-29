@@ -31,7 +31,7 @@ class SettingsPageAssetsTest(unittest.TestCase):
     def test_settings_view_has_group_name_column(self) -> None:
         # 群名列和拉取/保存按钮在配置页源码里。
         js = (SRC / "settings-view.tsx").read_text()
-        self.assertIn('title: "群名"', js)
+        self.assertIn('title: "名称"', js)
         self.assertIn("拉取群名", js)
         self.assertIn("保存群名", js)
         self.assertIn("group-name/pull", js)

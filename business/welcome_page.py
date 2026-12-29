@@ -42,7 +42,7 @@ async def save_welcome(store: WelcomeStore, payload: dict) -> tuple:
     group_id = str(payload.get("group_id") or "").strip()
     # 没有群号就不知道写进哪一群
     if not group_id:
-        return False, "群号不能是空的。"
+        return False, "群会话 ID 不能是空的。"
     content = str(payload.get("content") or "").strip()
     # 超长文案不落库，避免误贴整篇文章
     if len(content) > WELCOME_MAX_LEN:
@@ -59,7 +59,7 @@ async def remove_welcome(store: WelcomeStore, payload: dict) -> tuple:
     group_id = str(payload.get("group_id") or "").strip()
     # 群号对不上主键，删不了
     if not group_id:
-        return False, "群号不能是空的。"
+        return False, "群会话 ID 不能是空的。"
     removed = await store.delete(group_id)
     # 没删掉说明本来就没这行
     if not removed:

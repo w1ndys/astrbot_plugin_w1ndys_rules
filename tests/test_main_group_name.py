@@ -166,7 +166,12 @@ class GroupNameEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok)
         self.assertEqual(
             data["items"],
-            [{"group_id": "1127665319", "group_name": "推荐群聊"}],
+            [
+                {
+                    "group_id": "snowluma:GroupMessage:1127665319",
+                    "group_name": "推荐群聊",
+                }
+            ],
         )
         self.assertEqual(bot.api.calls[0][0], "get_group_list")
         self.assertEqual(self.plugin.group_names.as_map(), {})
@@ -185,7 +190,12 @@ class GroupNameEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(ok)
         self.assertEqual(
             data["items"],
-            [{"group_id": "1127665319", "group_name": "推荐群聊"}],
+            [
+                {
+                    "group_id": "snowluma:GroupMessage:1127665319",
+                    "group_name": "推荐群聊",
+                }
+            ],
         )
         self.assertIs(self.plugin._onebot, bot)
         self.assertEqual(self.plugin.group_names.as_map(), {})
@@ -196,4 +206,57 @@ class GroupNameEntryTest(unittest.IsolatedAsyncioTestCase):
         ok, message = await self.plugin._pull_group_names()
         self.assertFalse(ok)
         self.assertIn("OneBot", message)
+
+    async def test_list_uses_host_session_aliases(self) -> None:
+        async def get_aliases(_umos):
+            return [
+                type(
+                    "Alias",
+                    (),
+                    {
+                        "umo": "snowluma:GroupMessage:1",
+                        "user_alias": "",
+                        "auto_name": "宿主群名",
+                    },
+                )(),
+                type(
+                    "Alias",
+                    (),
+                    {
+                        "umo": "snowluma:GroupMessage:2",
+                        "user_alias": "我的别名",
+                        "auto_name": "宿主群名二",
+                    },
+                )(),
+                type(
+                    "Alias",
+                    (),
+                    {
+                        "umo": "snowluma:FriendMessage:3",
+                        "user_alias": "",
+                        "auto_name": "私聊",
+                    },
+                )(),
+            ]
+
+        class FakeDb:
+            async def get_umo_aliases(self, _umos):
+                return await get_aliases(_umos)
+
+        self.plugin.context.get_db = lambda: FakeDb()
+        await self.plugin.group_names.upsert("snowluma:GroupMessage:1", "旧缓存")
+        items = await self.plugin._group_name_items()
+        self.assertEqual(
+            items,
+            [
+                {
+                    "group_id": "snowluma:GroupMessage:1",
+                    "group_name": "宿主群名",
+                },
+                {
+                    "group_id": "snowluma:GroupMessage:2",
+                    "group_name": "我的别名",
+                },
+            ],
+        )
 

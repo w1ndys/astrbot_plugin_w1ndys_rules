@@ -166,7 +166,7 @@ async def search_history(
 async def fetch_history_page(event: object, group_id: str, seq: int) -> list:
     """拉一页群历史。seq=0 表示从最新开始。"""
     try:
-        gid = int(group_id)
+        gid = int(_raw_group_id(event, group_id))
     except (TypeError, ValueError):
         return []
     raw = await _call_result(
@@ -180,6 +180,19 @@ async def fetch_history_page(event: object, group_id: str, seq: int) -> list:
     if raw is None:
         return []
     return messages_of(raw)
+
+
+def _raw_group_id(event: object, fallback: str) -> str:
+    """群键是会话 ID 时，历史消息接口仍要原始群号。"""
+    getter = getattr(event, "get_group_id", None)
+    # 群事件优先用适配器原始群号
+    if callable(getter):
+        raw = str(getter() or "").strip()
+        # 有原始群号就不用会话 ID
+        if raw:
+            return raw
+    # 测试桩缺群号时保留旧参数
+    return fallback
 
 
 def messages_of(raw: object) -> list:

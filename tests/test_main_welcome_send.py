@@ -54,6 +54,18 @@ def install_astrbot_stubs() -> None:
             """测试不输出日志。"""
             return
 
+        def debug(self, *_args, **_kwargs) -> None:
+            """测试不输出调试日志。"""
+            return
+
+        def warning(self, *_args, **_kwargs) -> None:
+            """测试不输出告警日志。"""
+            return
+
+        def error(self, *_args, **_kwargs) -> None:
+            """测试不输出错误日志。"""
+            return
+
     class At:
         """记录 @。"""
 
@@ -94,6 +106,7 @@ def install_astrbot_stubs() -> None:
 install_astrbot_stubs()
 
 from astrbot_plugin_w1ndys_rules.data.invite_store import InviteStore
+from astrbot_plugin_w1ndys_rules.data.group_ref_store import GroupRefStore
 from astrbot_plugin_w1ndys_rules.data.verify_store import VerifyStore
 from astrbot_plugin_w1ndys_rules.data.welcome_store import WelcomeStore
 from astrbot_plugin_w1ndys_rules.entity.constants import (
@@ -158,6 +171,32 @@ class FakeEvent:
     async def send(self, result):
         self.sent.append(result)
         return {"message_id": 77}
+
+
+class FakeSession:
+    """宿主会话对象，unique_session 开启时 session_id 会被改写成成员级。"""
+
+    def __init__(self, platform_name, message_type, session_id) -> None:
+        self.platform_name = platform_name
+        self.message_type = message_type
+        self.session_id = session_id
+
+    def __str__(self) -> str:
+        return f"{self.platform_name}:{self.message_type}:{self.session_id}"
+
+
+class PlatformEvent(FakeEvent):
+    """带平台元数据的群入群事件，验证落库用规范群 UMO。"""
+
+    def __init__(self, raw) -> None:
+        super().__init__(raw)
+        self.session = FakeSession("snowluma", "GroupMessage", "member-10001")
+
+    def get_platform_id(self) -> str:
+        return "snowluma"
+
+    def get_platform_name(self) -> str:
+        return "aiocqhttp"
 
 
 async def collect(agen) -> list:
@@ -265,6 +304,20 @@ class WelcomeSendEntryTest(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(event.bot.api.calls[1][0], "send_group_msg")
         self.assertIn(code, str(event.bot.api.calls[1][1]["message"]))
         self.assertIn("私聊", str(event.bot.api.calls[1][1]["message"]))
+
+    async def test_increase_verify_stores_session_id(self) -> None:
+        """入群验证按群会话 ID 落库，禁言仍用适配器原始群号。"""
+        umo = "snowluma:GroupMessage:123"
+        self.plugin.group_refs = GroupRefStore(Path(self._tmp.name) / "refs.db")
+        self.plugin.settings = {CFG_VERIFY_GROUPS: [umo]}
+        event = PlatformEvent({"notice_type": "group_increase"})
+        await collect(self.plugin.on_group_increase(event))
+        self.assertTrue(self.plugin.verify.get_code(umo, "10001"))
+        self.assertFalse(self.plugin.verify.get_code("123", "10001"))
+        self.assertEqual(self.plugin.group_refs.get(umo).group_id, "123")
+        self.assertEqual(event.bot.api.calls[0][1]["group_id"], 123)
+        self.assertEqual(event.bot.api.calls[1][0], "send_group_msg")
+        self.assertEqual(event.bot.api.calls[1][1]["group_id"], 123)
 
     async def test_increase_welcome_and_verify_are_separate(self) -> None:
         self.plugin.settings = {

@@ -328,7 +328,7 @@ async def recall_user_recent(event: object, group_id: str) -> None:
     if user_id == self_id_of(event):
         return
     try:
-        gid = int(group_id)
+        gid = int(_raw_group_id(event, group_id))
     except (TypeError, ValueError):
         return
     raw = await call_result(
@@ -376,7 +376,7 @@ async def mute_member(event: object, group_id: str, seconds: int) -> None:
         return
     try:
         uid = int(user_id)
-        gid = int(group_id)
+        gid = int(_raw_group_id(event, group_id))
     except (TypeError, ValueError):
         return
     await call_action(
@@ -469,4 +469,17 @@ async def apply_hit_actions(
     # 命中成功只在这一处打一条，文本、二维码、图片、视频、联系人卡片都走这里
     log_hit(group_id, sender_id_of(event), event)
     return remind_text(config)
+
+
+def _raw_group_id(event: object, fallback: str) -> str:
+    """存储键是群会话 ID，OneBot 协议调用要事件上的原始群号。"""
+    getter = getattr(event, "get_group_id", None)
+    # 真实群事件一定有原始群号
+    if callable(getter):
+        raw = str(getter() or "").strip()
+        # 拿得到就用原始群号，不要把会话 ID 当数字解析
+        if raw:
+            return raw
+    # 测试桩缺群号方法时沿用传入值
+    return fallback
 

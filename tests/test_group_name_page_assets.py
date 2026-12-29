@@ -13,13 +13,13 @@ class GroupNamePageAssetsTest(unittest.TestCase):
     def test_welcome_reads_map_only(self) -> None:
         js = (SRC / "welcome-view.tsx").read_text()
         self.assertIn("group-name/list", js)
-        self.assertIn('title: "群名"', js)
+        self.assertIn('title: "名称"', js)
         self.assertNotIn("group-name/pull", js)
         self.assertNotIn("group-name/save", js)
 
     def test_keywords_reads_map_only(self) -> None:
         js = (SRC / "keywords-view.tsx").read_text()
         self.assertIn("group-name/list", js)
-        self.assertIn('title: "群名"', js)
+        self.assertIn('title: "名称"', js)
         self.assertNotIn("group-name/pull", js)
         self.assertNotIn("group-name/save", js)

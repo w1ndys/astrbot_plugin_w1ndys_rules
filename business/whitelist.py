@@ -4,9 +4,10 @@
 # 不判断 QQ 权限，不调 OneBot，也不踢人。任一范围的黑名单压过任一范围的白名单。
 
 from ..entity.constants import BLACKLIST_GLOBAL_SCOPE
+from .group_session import is_group_umo
 
 # 号码不合法时的统一文案。日志页和后端都按这个字面量报错。
-PAIR_ERROR = "群号必须是数字或 global，成员 QQ 必须是数字。"
+PAIR_ERROR = "群会话 ID 必须是 group:GroupMessage:群号 格式或 global，成员 QQ 必须是数字。"
 # 加白之后这个人仍在黑名单时的后缀。白名单不会让他跳过违禁检测。
 STILL_BLOCKED = "此人仍在黑名单，不会跳过违禁。"
 # 两张名单在文案里的名字，拼在「本群」「全局」后面。
@@ -21,8 +22,12 @@ def _clean_pair(payload: dict) -> tuple[str, str, str]:
     # 成员 QQ 只认纯数字，昵称写进库以后查不出来
     if not user_id.isdigit():
         return "", "", PAIR_ERROR
-    # 范围要么是真实群号，要么正好是 global，别的写法都拒绝
-    if group_id.isdigit() or group_id == BLACKLIST_GLOBAL_SCOPE:
+    # 范围要么是群会话 ID（旧测试桩允许数字群号），要么正好是 global
+    if (
+        group_id.isdigit()
+        or is_group_umo(group_id)
+        or group_id == BLACKLIST_GLOBAL_SCOPE
+    ):
         return group_id, user_id, ""
     return "", "", PAIR_ERROR
 
