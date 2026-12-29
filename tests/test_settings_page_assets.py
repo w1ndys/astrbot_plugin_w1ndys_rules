@@ -21,17 +21,17 @@ class SettingsPageAssetsTest(unittest.TestCase):
         self.assertIn("Input.Password", js)
 
     def test_settings_view_groups_by_group(self) -> None:
-        # 配置页按群号勾选，不再按功能用 tags 填群号。
+        # 配置页按完整会话逐行勾选。
         js = (SRC / "settings-view.tsx").read_text()
         self.assertIn("listsToRows", js)
         self.assertIn("rowsToLists", js)
-        self.assertIn("按群号", js)
+        self.assertIn("按群会话 ID", js)
         self.assertNotIn('mode="tags"', js)
 
-    def test_settings_view_has_group_name_column(self) -> None:
-        # 名称列只读宿主别名，不再有拉取和保存按钮。
+    def test_settings_view_uses_host_session_name(self) -> None:
+        # 会话列只读宿主别名，不再有拉取和保存按钮。
         js = (SRC / "settings-view.tsx").read_text()
-        self.assertIn('title: "名称"', js)
+        self.assertIn('title: "会话"', js)
         self.assertNotIn("拉取群名", js)
         self.assertNotIn("保存群名", js)
         self.assertNotIn("group-name/pull", js)

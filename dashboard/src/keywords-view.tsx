@@ -1,5 +1,6 @@
 // 页面层：关键词表。一张表管全部群。
 
+import { SessionCell } from "./session-cell";
 import { useCallback, useEffect, useState } from "react";
 import { App as AntdApp, Button, Card, Input, Pagination, Space, Table } from "antd";
 import type { TableProps } from "antd";
@@ -16,7 +17,7 @@ import type {
 type KeywordColumns = NonNullable<TableProps<KeywordRow>["columns"]>;
 
 function itemsToNameMap(items: GroupNameItem[]): Record<string, string> {
-  // 映射表对照群号。没保存过的群显示空。
+  // 映射表按完整会话 ID 索引。
   const map: Record<string, string> = {};
   for (const item of items || []) {
     const groupId = String(item.group_id || "").trim();
@@ -128,11 +129,12 @@ export function KeywordsView() {
   }
 
   const columns: KeywordColumns = [
-    { title: "会话 ID", dataIndex: "group_id", key: "group_id" },
     {
-      title: "名称",
-      key: "group_name",
-      render: (_value: unknown, row: KeywordRow) => names[row.group_id] || row.group_id,
+      title: "会话",
+      dataIndex: "group_id",
+      key: "group_id",
+      width: 300,
+      render: (session: string) => <SessionCell session={session} name={names[session]} />,
     },
     { title: "关键词", dataIndex: "keyword", key: "keyword" },
     { title: "回复", dataIndex: "reply", key: "reply" },

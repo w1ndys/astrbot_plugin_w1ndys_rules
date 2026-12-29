@@ -1,8 +1,9 @@
-// 页面层：全局配置。按群号一行勾选功能，保存仍 POST 各功能名单。
+// 页面层：全局配置。按群会话 ID 逐行勾选功能，保存仍 POST 各功能名单。
 
 // 飞书 webhook 在本页用密码框改。
 
 
+import { SessionCell } from "./session-cell";
 import { useEffect, useState } from "react";
 import { App as AntdApp, Button, Card, Checkbox, Form, Input, InputNumber, Space, Table } from "antd";
 import type { Dispatch, SetStateAction } from "react";
@@ -33,7 +34,7 @@ const FEATURES: FeatureItem[] = [
   { key: "forbidden_block_group_card_groups", title: "拦截联系人卡片" },
 ];
 
-// 表格一行：群号加六个功能开关。
+// 表格一行：完整会话 ID 加六个功能开关。
 type SettingsRow = FeatureFlags & { groupId: string };
 
 // 列定义数组；TableProps 里的类型带 undefined，拼不起来，这里去掉
@@ -42,7 +43,7 @@ type SettingsColumns = NonNullable<TableProps<SettingsRow>["columns"]>;
 // 表单只收非名单字段，名单走上面的表。
 type SettingsFormValues = Omit<SettingsPayload, FeatureKey>;
 
-// 群号到群名的草稿。
+// 会话 ID 到宿主名称的映射。
 type NameMap = Record<string, string>;
 
 // 只用到两个方法，避免深层导入 antd 的内部类型
@@ -68,7 +69,7 @@ function emptyFlags(): FeatureFlags {
 }
 
 function listsToRows(data: SettingsPayload): SettingsRow[] {
-  // 把各功能名单转成按群号一行。
+  // 把各功能名单转成按群会话 ID 逐行。
   const byGroup: Record<string, SettingsRow> = {};
   for (const feature of FEATURES) {
     const groups = data[feature.key];
@@ -121,7 +122,7 @@ function rowsToLists(rows: SettingsRow[]): FeatureLists {
 }
 
 function itemsToNameMap(items: GroupNameItem[]): NameMap {
-  // 接口 items 收成群号到群名，给表格对照。
+  // 接口 items 收成会话 ID 到名称的映射，给表格对照。
   const map: NameMap = {};
   for (const item of items || []) {
     const groupId = String(item.group_id || "").trim();
@@ -135,13 +136,14 @@ function itemsToNameMap(items: GroupNameItem[]): NameMap {
 }
 
 function makeColumns(onToggle: ToggleFeature, onRemove: RemoveGroup, names: NameMap): SettingsColumns {
-  // 群号列 + 群名列 + 功能勾选列 + 删除。
+  // 会话列 + 功能勾选列 + 删除。
   const columns: SettingsColumns = [
-    { title: "会话 ID", dataIndex: "groupId", key: "groupId" },
     {
-      title: "名称",
-      key: "groupName",
-      render: (_value: unknown, row: SettingsRow) => names[row.groupId] || row.groupId,
+      title: "会话",
+      dataIndex: "groupId",
+      key: "groupId",
+      width: 300,
+      render: (session: string) => <SessionCell session={session} name={names[session]} />,
     },
   ];
   for (const feature of FEATURES) {
@@ -285,7 +287,7 @@ function GroupTable(props: GroupTableProps) {
   return (
     <>
       <p className="hint">
-        按群会话 ID（例如 snowluma:GroupMessage:群号）一行勾选要开的功能，保存写成各功能名单。没出现的群就是全关。飞书 webhook 也在本页改。名称直接读 AstrBot 会话别名，没有别名就显示完整会话 ID；本插件不再存群名，也不再主动拉取。
+        按群会话 ID（例如 snowluma:GroupMessage:群号）一行勾选要开的功能，保存写成各功能名单。没出现的群就是全关。飞书 webhook 也在本页改。会话列同时显示 AstrBot 名称和可复制的完整会话 ID。
       </p>
       <Space wrap style={{ marginBottom: 16 }}>
         <Input
