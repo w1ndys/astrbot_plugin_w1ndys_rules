@@ -132,7 +132,7 @@ export function KeywordsView() {
     {
       title: "名称",
       key: "group_name",
-      render: (_value: unknown, row: KeywordRow) => names[row.group_id] || "",
+      render: (_value: unknown, row: KeywordRow) => names[row.group_id] || row.group_id,
     },
     { title: "关键词", dataIndex: "keyword", key: "keyword" },
     { title: "回复", dataIndex: "reply", key: "reply" },

@@ -20,7 +20,6 @@ from astrbot_plugin_w1ndys_rules.business.forbidden_action import _raw_group_id
 from astrbot_plugin_w1ndys_rules.data.group_migration import migrate_legacy_group_keys
 from astrbot_plugin_w1ndys_rules.data.blacklist_store import BlacklistStore
 from astrbot_plugin_w1ndys_rules.data.forbidden_mute_store import ForbiddenMuteStore
-from astrbot_plugin_w1ndys_rules.data.group_name_store import GroupNameStore
 from astrbot_plugin_w1ndys_rules.data.group_ref_store import GroupRefStore
 from astrbot_plugin_w1ndys_rules.data.invite_store import InviteStore
 from astrbot_plugin_w1ndys_rules.data.keyword_store import KeywordStore
@@ -101,7 +100,6 @@ class LegacyMigrationTest(unittest.IsolatedAsyncioTestCase):
             mutes = ForbiddenMuteStore(db_path)
             invite = InviteStore(db_path)
             verify = VerifyStore(db_path)
-            group_names = GroupNameStore(db_path)
             settings = SettingStore(db_path)
             await keywords.upsert("1127665319", "你好", "你好呀")
             await welcome.set_content("1127665319", "欢迎")
@@ -111,7 +109,6 @@ class LegacyMigrationTest(unittest.IsolatedAsyncioTestCase):
             await mutes.mark("1127665319", "45")
             await invite.record("1127665319", "42", "99", "invite")
             await verify.put("1127665319", "42", "123456")
-            await group_names.upsert("1127665319", "测试群")
             await settings.set_value("keyword_groups", ["1127665319"])
             migrated = migrate_legacy_group_keys(db_path)
             self.assertEqual({ref.umo for ref in migrated}, {UMO})
@@ -122,7 +119,6 @@ class LegacyMigrationTest(unittest.IsolatedAsyncioTestCase):
             new_mutes = ForbiddenMuteStore(db_path)
             new_invite = InviteStore(db_path)
             new_verify = VerifyStore(db_path)
-            new_names = GroupNameStore(db_path)
             new_settings = SettingStore(db_path)
             self.assertEqual(new_keywords.find_reply(UMO, "你好"), "你好呀")
             self.assertEqual(new_welcome.get_content(UMO), "欢迎")
@@ -132,7 +128,6 @@ class LegacyMigrationTest(unittest.IsolatedAsyncioTestCase):
             self.assertTrue(new_mutes.has(UMO, "45"))
             self.assertIsNotNone(new_invite.get_edge(UMO, "42"))
             self.assertEqual(new_verify.get_code(UMO, "42"), "123456")
-            self.assertEqual(new_names.as_map(), {UMO: "测试群"})
             self.assertEqual(
                 new_settings.load_dict()["keyword_groups"], [UMO]
             )

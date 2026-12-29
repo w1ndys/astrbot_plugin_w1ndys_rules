@@ -28,7 +28,6 @@ _GROUP_TABLES = {
         "next_remind_at",
         "remind_count",
     ),
-    "group_name": ("group_name",),
 }
 
 # 这两张表用固定键表示全局名单，不能当成群号迁移。

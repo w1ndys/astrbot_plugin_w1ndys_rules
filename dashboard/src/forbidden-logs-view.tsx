@@ -266,7 +266,7 @@ export function ForbiddenLogsView() {
       title: "名称",
       key: "group_name",
       // 映射里没有这个群号就显示空，群号照显示
-      render: (_value: unknown, row: ForbiddenLogRow) => names[String(row.group_id)] || "",
+      render: (_value: unknown, row: ForbiddenLogRow) => names[String(row.group_id)] || String(row.group_id),
     },
     { title: "成员", dataIndex: "user_id", key: "user_id" },
     { title: "群昵称", dataIndex: "sender_name", key: "sender_name" },
@@ -323,7 +323,7 @@ export function ForbiddenLogsView() {
         {detail ? (
           <div>
             <Typography.Paragraph>群：{detail.group_id}</Typography.Paragraph>
-            <Typography.Paragraph>名称：{names[String(detail.group_id)] || ""}</Typography.Paragraph>
+            <Typography.Paragraph>名称：{names[String(detail.group_id)] || String(detail.group_id)}</Typography.Paragraph>
             <Typography.Paragraph>成员：{detail.user_id}</Typography.Paragraph>
             <Typography.Paragraph>群昵称：{detail.sender_name || ""}</Typography.Paragraph>
             <Typography.Paragraph>原因：{detail.reason_text}</Typography.Paragraph>

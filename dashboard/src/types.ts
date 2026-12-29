@@ -6,7 +6,7 @@ export interface GroupNameItem {
   group_name: string;
 }
 
-// group-name/list 和 group-name/pull 的返回，形状相同。
+// group-name/list 的返回：群会话 ID 到 AstrBot 提供的展示名。
 export interface GroupNameListResponse {
   items: GroupNameItem[];
 }

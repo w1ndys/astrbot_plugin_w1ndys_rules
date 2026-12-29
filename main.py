@@ -61,11 +61,7 @@ from .business.forbidden_trigger_page import (
     save_trigger,
 )
 from .business.group_card import handle_group_card
-from .business.group_session import build_group_umo, is_group_umo, resolve_group_ref
-from .business.group_name_page import (
-    pull_group_names,
-    save_group_names,
-)
+from .business.group_session import is_group_umo, resolve_group_ref
 from .business.invite_query import show_downline, show_upline
 from .business.invite_record import record_join
 from .business.invite_tree import list_edges_page, search_trees
@@ -98,7 +94,6 @@ from .data.blacklist_store import BlacklistStore
 from .data.forbidden_log_store import ForbiddenLogStore
 from .data.forbidden_mute_store import ForbiddenMuteStore
 from .data.forbidden_store import ForbiddenStore
-from .data.group_name_store import GroupNameStore
 from .data.group_migration import migrate_legacy_group_keys
 from .data.group_ref_store import GroupRefStore
 from .data.invite_store import InviteStore
@@ -152,7 +147,6 @@ class RulesPlugin(Star):
         self.blacklist = BlacklistStore(db_path)
         self.whitelist = WhitelistStore(db_path)
         self.welcome = WelcomeStore(db_path)
-        self.group_names = GroupNameStore(db_path)
         self.forbidden_mutes = ForbiddenMuteStore(db_path)
         # 配置改存库：空表才从 schema 导入一次，之后热路径只读 self.settings
         self.setting_store = SettingStore(db_path)
@@ -892,7 +886,7 @@ class RulesPlugin(Star):
         return json_response({"message": message})
 
     def _register_group_name_pages(self) -> None:
-        """注册群名映射接口。旧 AstrBot 没有这套 API 就跳过。"""
+        """注册群会话名称接口，名称只读 AstrBot 的 umo_aliases。"""
         register = getattr(self.context, "register_web_api", None)
         # 没这个方法说明当前 AstrBot 还不支持插件 Pages
         if not callable(register):
@@ -901,100 +895,18 @@ class RulesPlugin(Star):
             f"/{PLUGIN_NAME}/group-name/list",
             self.page_group_name_list,
             ["POST"],
-            "读取群名映射",
-        )
-        register(
-            f"/{PLUGIN_NAME}/group-name/pull",
-            self.page_group_name_pull,
-            ["POST"],
-            "从 OneBot 拉取群名",
-        )
-        register(
-            f"/{PLUGIN_NAME}/group-name/save",
-            self.page_group_name_save,
-            ["POST"],
-            "保存群名映射",
+            "读取群会话名称",
         )
 
     async def page_group_name_list(self):
-        """WebUI：合并宿主会话名称和插件保存的群名，键是群会话 ID。"""
+        """WebUI：读宿主会话名称，键是群会话 ID，不再读写插件自己的群名表。"""
         from astrbot.api.web import json_response
 
         items = await self._group_name_items()
         return json_response({"items": items})
 
-    async def page_group_name_pull(self):
-        """WebUI：调一次 get_group_list，不写库。"""
-        from astrbot.api.web import error_response, json_response
-
-        ok, result = await self._pull_group_names()
-        # 没 bot 或协议失败用 400，页面展示原因
-        if not ok:
-            return error_response(str(result), status_code=400)
-        return json_response(result)
-
-    async def page_group_name_save(self):
-        """WebUI：把草稿 upsert 进映射表。"""
-        from astrbot.api.web import error_response, json_response, request
-
-        payload = await request.json(default={})
-        # 不是对象就写不回去
-        if not isinstance(payload, dict):
-            return error_response("请求体必须是 JSON 对象", status_code=400)
-        ok, message = await save_group_names(self.group_names, payload)
-        # 校验失败用 400
-        if not ok:
-            return error_response(message, status_code=400)
-        return json_response({"message": message})
-
-    async def _pull_group_names(self) -> tuple:
-        """遍历 OneBot 平台实例拉群列表，把群号换成各平台的群会话 ID。"""
-        targets = self._onebot_platform_targets()
-        # 适配器也没有，页面只能等机器人上线
-        if not targets:
-            return False, "还没有 OneBot，等机器人进过群后再拉。"
-        items = []
-        any_ok = False
-        for platform_id, bot in targets:
-            raw = await call_result(_BotEvent(bot), "get_group_list")
-            # 一个平台失败不影响其他平台
-            if raw is None:
-                continue
-            any_ok = True
-            result = pull_group_names(raw)
-            for item in result.get("items", []):
-                umo = build_group_umo(platform_id, str(item.get("group_id") or ""))
-                items.append({"group_id": umo, "group_name": item.get("group_name", "")})
-        # 所有平台都拉不到就报失败
-        if not any_ok:
-            return False, "拉取群列表失败。"
-        return True, {"items": items}
-
-    def _onebot_platform_targets(self) -> list[tuple[str, object]]:
-        """列出所有能调 OneBot 的平台实例及其实例 ID。"""
-        targets = []
-        manager = getattr(getattr(self, "context", None), "platform_manager", None)
-        insts = getattr(manager, "platform_insts", None) or []
-        for platform in insts:
-            client = _onebot_client_of(platform)
-            # 不是 OneBot 的平台不拉群列表
-            if client is None:
-                continue
-            meta_getter = getattr(platform, "meta", None)
-            meta = meta_getter() if callable(meta_getter) else getattr(platform, "metadata", None)
-            platform_id = str(getattr(meta, "id", "") or "snowluma")
-            # 页面拉取成功后也记下客户端，后续回补可直接复用
-            if getattr(self, "_onebot", None) is None:
-                self._onebot = client
-            targets.append((platform_id, client))
-        # 旧测试桩只挂了 _onebot，没有平台实例列表
-        if not targets and getattr(self, "_onebot", None) is not None:
-            targets.append(("snowluma", self._onebot))
-        return targets
-
     async def _group_name_items(self) -> list[dict]:
-        """群会话 ID 到展示名：宿主别名优先，插件保存名兜底。"""
-        saved = self.group_names.as_map()
+        """群会话 ID 到展示名：只读宿主别名，没有记录就回退完整会话 ID。"""
         names: dict[str, str] = {}
         aliases = await self._host_umo_aliases()
         for umo, alias in aliases.items():
@@ -1003,13 +915,10 @@ class RulesPlugin(Star):
                 continue
             names[umo] = alias
         for umo in self._configured_group_keys():
-            names.setdefault(umo, saved.get(umo, ""))
-        for umo, saved_name in saved.items():
-            # 已保存但宿主没别名的群也要列出来
-            if umo not in names or not names[umo]:
-                names[umo] = saved_name
+            # 配置里出现但宿主还没别名的群，回退完整会话 ID
+            names.setdefault(umo, umo)
         return [
-            {"group_id": umo, "group_name": names.get(umo) or ""}
+            {"group_id": umo, "group_name": names.get(umo) or umo}
             for umo in sorted(names)
         ]
 

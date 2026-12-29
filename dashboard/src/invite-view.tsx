@@ -194,7 +194,7 @@ export function InviteView() {
     {
       title: "名称",
       key: "group_name",
-      render: (_value: unknown, row: InviteEdgeRow) => names[row.group_id] || "",
+      render: (_value: unknown, row: InviteEdgeRow) => names[row.group_id] || row.group_id,
     },
     { title: "被邀请人", dataIndex: "user_id", key: "user_id", width: 150 },
     { title: "邀请人", dataIndex: "inviter_id", key: "inviter_id", width: 150 },

@@ -134,16 +134,6 @@ function itemsToNameMap(items: GroupNameItem[]): NameMap {
   return map;
 }
 
-function nameDraftItems(names: NameMap): GroupNameItem[] {
-  // 草稿转保存请求。按群号排，方便对日志。
-  const items: GroupNameItem[] = [];
-  const ids = Object.keys(names).sort();
-  for (const groupId of ids) {
-    items.push({ group_id: groupId, group_name: names[groupId] || "" });
-  }
-  return items;
-}
-
 function makeColumns(onToggle: ToggleFeature, onRemove: RemoveGroup, names: NameMap): SettingsColumns {
   // 群号列 + 群名列 + 功能勾选列 + 删除。
   const columns: SettingsColumns = [
@@ -151,7 +141,7 @@ function makeColumns(onToggle: ToggleFeature, onRemove: RemoveGroup, names: Name
     {
       title: "名称",
       key: "groupName",
-      render: (_value: unknown, row: SettingsRow) => names[row.groupId] || "",
+      render: (_value: unknown, row: SettingsRow) => names[row.groupId] || row.groupId,
     },
   ];
   for (const feature of FEATURES) {
@@ -236,7 +226,7 @@ async function bootSettings(
   setLoading: Dispatch<SetStateAction<boolean>>,
   cancelled: () => boolean,
 ) {
-  // 进页拉配置和已保存群名。
+  // 进页拉配置和群会话名称。
   // 没有官方桥接就读不出配置
   try {
     getBridge();
@@ -279,36 +269,6 @@ async function saveSettings(notice: Notice, form: FormInstance<SettingsFormValue
   }
 }
 
-async function pullGroupNames(
-  notice: Notice,
-  setNames: Dispatch<SetStateAction<NameMap>>,
-  setBusy: Dispatch<SetStateAction<boolean>>,
-) {
-  // 调一次协议，只改草稿。
-  setBusy(true);
-  try {
-    const data = await apiPost<GroupNameListResponse>("group-name/pull", {});
-    const incoming = itemsToNameMap(data.items);
-    setNames((current) => ({ ...current, ...incoming }));
-    notice.success("已填入群名，尚未保存。");
-  } catch (error) {
-    notice.error(readError(error));
-  }
-  setBusy(false);
-}
-
-async function saveGroupNames(notice: Notice, names: NameMap) {
-  // 把草稿 upsert 进映射表。
-  try {
-    const result = await apiPost<MessageResponse>("group-name/save", {
-      items: nameDraftItems(names),
-    });
-    notice.success(result.message || "已保存群名");
-  } catch (error) {
-    notice.error(readError(error));
-  }
-}
-
 // 群号表和添加框要用的状态与回调。
 interface GroupTableProps {
   rows: SettingsRow[];
@@ -316,9 +276,6 @@ interface GroupTableProps {
   columns: SettingsColumns;
   newGroupId: string;
   setNewGroupId: Dispatch<SetStateAction<string>>;
-  nameBusy: boolean;
-  onPullNames: () => void;
-  onSaveNames: () => void;
 }
 
 function GroupTable(props: GroupTableProps) {
@@ -328,7 +285,7 @@ function GroupTable(props: GroupTableProps) {
   return (
     <>
       <p className="hint">
-        按群会话 ID（例如 snowluma:GroupMessage:群号）一行勾选要开的功能，保存写成各功能名单。没出现的群就是全关。飞书 webhook 也在本页改。名称优先读 AstrBot 会话别名，点「拉取群名」可从 OneBot 补一份草稿，「保存群名」写入本插件映射表。欢迎语和关键词页读同一张表。
+        按群会话 ID（例如 snowluma:GroupMessage:群号）一行勾选要开的功能，保存写成各功能名单。没出现的群就是全关。飞书 webhook 也在本页改。名称直接读 AstrBot 会话别名，没有别名就显示完整会话 ID；本插件不再存群名，也不再主动拉取。
       </p>
       <Space wrap style={{ marginBottom: 16 }}>
         <Input
@@ -340,10 +297,6 @@ function GroupTable(props: GroupTableProps) {
         <Button onClick={() => addRow(message, props.rows, props.setRows, props.newGroupId, props.setNewGroupId)}>
           添加群
         </Button>
-        <Button loading={props.nameBusy} onClick={props.onPullNames}>
-          拉取群名
-        </Button>
-        <Button onClick={props.onSaveNames}>保存群名</Button>
       </Space>
       <Table
         rowKey="groupId"
@@ -415,14 +368,13 @@ function ExtraFields(props: ExtraFieldsProps) {
 }
 
 export function SettingsView() {
-  // 全局配置面板：表管功能开关，表单管文案秒数，群名单独拉和存。
+  // 全局配置面板：表管功能开关，表单管文案秒数，名称只读宿主别名。
   // message 从 useApp 取；静态 message 不跟随宿主明暗主题
   const { message } = AntdApp.useApp();
   const [form] = Form.useForm<SettingsFormValues>();
   const [loading, setLoading] = useState(false);
   const [rows, setRows] = useState<SettingsRow[]>([]);
   const [names, setNames] = useState<NameMap>({});
-  const [nameBusy, setNameBusy] = useState(false);
   const [newGroupId, setNewGroupId] = useState("");
 
   useEffect(() => {
@@ -447,9 +399,6 @@ export function SettingsView() {
         newGroupId={newGroupId}
         setNewGroupId={setNewGroupId}
         columns={columns}
-        nameBusy={nameBusy}
-        onPullNames={() => pullGroupNames(message, setNames, setNameBusy)}
-        onSaveNames={() => saveGroupNames(message, names)}
       />
       <ExtraFields form={form} onSave={() => saveSettings(message, form, rows)} />
     </Card>

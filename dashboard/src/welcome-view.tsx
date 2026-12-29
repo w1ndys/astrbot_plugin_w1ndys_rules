@@ -129,7 +129,7 @@ export function WelcomeView() {
     {
       title: "名称",
       key: "group_name",
-      render: (_value: unknown, row: WelcomeRow) => names[row.group_id] || "",
+      render: (_value: unknown, row: WelcomeRow) => names[row.group_id] || row.group_id,
     },
     {
       title: "欢迎语",

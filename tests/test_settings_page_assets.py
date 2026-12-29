@@ -29,12 +29,12 @@ class SettingsPageAssetsTest(unittest.TestCase):
         self.assertNotIn('mode="tags"', js)
 
     def test_settings_view_has_group_name_column(self) -> None:
-        # 群名列和拉取/保存按钮在配置页源码里。
+        # 名称列只读宿主别名，不再有拉取和保存按钮。
         js = (SRC / "settings-view.tsx").read_text()
         self.assertIn('title: "名称"', js)
-        self.assertIn("拉取群名", js)
-        self.assertIn("保存群名", js)
-        self.assertIn("group-name/pull", js)
-        self.assertIn("group-name/save", js)
+        self.assertNotIn("拉取群名", js)
+        self.assertNotIn("保存群名", js)
+        self.assertNotIn("group-name/pull", js)
+        self.assertNotIn("group-name/save", js)
         self.assertIn("group-name/list", js)
 
