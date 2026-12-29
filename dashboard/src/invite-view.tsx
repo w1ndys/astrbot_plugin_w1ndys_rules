@@ -1,6 +1,7 @@
 // 页面层：邀请树。上面按 QQ 号跨群查树，下面放全部邀请记录表。
 // 树只读；节点上限由后端控制，截断时页面提示。
 
+import { SessionCell } from "./session-cell";
 import { useCallback, useEffect, useState } from "react";
 import type { ReactNode } from "react";
 import {
@@ -39,7 +40,7 @@ interface InviteTreeRow {
 }
 
 function itemsToNameMap(items: GroupNameItem[]): Record<string, string> {
-  // 映射表对照群号。没保存过的群显示空。
+  // 映射表按完整会话 ID 索引。
   const map: Record<string, string> = {};
   for (const item of items || []) {
     const groupId = String(item.group_id || "").trim();
@@ -190,11 +191,12 @@ export function InviteView() {
   }
 
   const columns: InviteColumns = [
-    { title: "会话 ID", dataIndex: "group_id", key: "group_id", width: 220 },
     {
-      title: "名称",
-      key: "group_name",
-      render: (_value: unknown, row: InviteEdgeRow) => names[row.group_id] || row.group_id,
+      title: "会话",
+      dataIndex: "group_id",
+      key: "group_id",
+      width: 300,
+      render: (session: string) => <SessionCell session={session} name={names[session]} />,
     },
     { title: "被邀请人", dataIndex: "user_id", key: "user_id", width: 150 },
     { title: "邀请人", dataIndex: "inviter_id", key: "inviter_id", width: 150 },
@@ -234,7 +236,7 @@ export function InviteView() {
             key={`${searchSeq}/${group.group_id}`}
             size="small"
             style={{ marginBottom: 12 }}
-            title={`群 ${group.group_id}${names[group.group_id] ? ` ${names[group.group_id]}` : ""}`}
+            title={<SessionCell session={group.group_id} name={names[group.group_id]} />}
           >
             {group.truncated ? (
               <Alert
@@ -250,12 +252,12 @@ export function InviteView() {
       </Card>
       <Card title="全部邀请记录" variant="borderless">
         <p className="hint">
-          按群号或 QQ 号过滤，QQ 号匹配被邀请人和邀请人两侧。退群不删记录，再进会覆盖成最新邀请人。
+          按会话 ID或 QQ 号过滤，QQ 号匹配被邀请人和邀请人两侧。退群不删记录，再进会覆盖成最新邀请人。
         </p>
         <Space wrap style={{ marginBottom: 16 }}>
           <Input
             style={{ width: 160 }}
-            placeholder="按群号过滤"
+            placeholder="按会话 ID过滤"
             value={filterGroup}
             onChange={(event) => setFilterGroup(event.target.value)}
           />

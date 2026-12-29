@@ -1,5 +1,6 @@
 // 页面层：每群一条欢迎语覆盖。空文案关闭本群，删除行继承全局。
 
+import { SessionCell } from "./session-cell";
 import { useCallback, useEffect, useState } from "react";
 import { App as AntdApp, Button, Card, Input, Pagination, Space, Table } from "antd";
 import type { TableProps } from "antd";
@@ -16,7 +17,7 @@ import type {
 type WelcomeColumns = NonNullable<TableProps<WelcomeRow>["columns"]>;
 
 function itemsToNameMap(items: GroupNameItem[]): Record<string, string> {
-  // 映射表对照群号。没保存过的群显示空。
+  // 映射表按完整会话 ID 索引。
   const map: Record<string, string> = {};
   for (const item of items || []) {
     const groupId = String(item.group_id || "").trim();
@@ -125,11 +126,12 @@ export function WelcomeView() {
   }
 
   const columns: WelcomeColumns = [
-    { title: "会话 ID", dataIndex: "group_id", key: "group_id", width: 220 },
     {
-      title: "名称",
-      key: "group_name",
-      render: (_value: unknown, row: WelcomeRow) => names[row.group_id] || row.group_id,
+      title: "会话",
+      dataIndex: "group_id",
+      key: "group_id",
+      width: 300,
+      render: (session: string) => <SessionCell session={session} name={names[session]} />,
     },
     {
       title: "欢迎语",

@@ -2,6 +2,7 @@
 // 群名读已有的群名映射；群昵称是命中时存下的快照，旧日志可在页面上手动回补一次。
 // 每一行可以按本群或全局加白 / 拉黑；本群只影响该群，全局影响所有群，拉黑不踢人。
 
+import { SessionCell } from "./session-cell";
 import { useCallback, useEffect, useState } from "react";
 import { App as AntdApp, Button, Card, Drawer, Input, Pagination, Select, Space, Table, Typography } from "antd";
 import type { TableProps } from "antd";
@@ -115,7 +116,7 @@ function rosterActions(target: RosterTarget, busy: boolean, onToggle: RosterTogg
     </Space>
   );
 }
-// 群名映射对照群号：没保存过的群显示空字符串，群号仍然照显示。
+// 会话名称按完整 ID 索引，无名称时由会话列展示 ID。
 function itemsToNameMap(items: GroupNameItem[]): Record<string, string> {
   const map: Record<string, string> = {};
   for (const item of items || []) {
@@ -261,12 +262,12 @@ export function ForbiddenLogsView() {
 
   const columns: LogColumns = [
     { title: "时间", dataIndex: "created_at", key: "created_at" },
-    { title: "会话 ID", dataIndex: "group_id", key: "group_id", width: 220 },
     {
-      title: "名称",
-      key: "group_name",
-      // 映射里没有这个群号就显示空，群号照显示
-      render: (_value: unknown, row: ForbiddenLogRow) => names[String(row.group_id)] || String(row.group_id),
+      title: "会话",
+      dataIndex: "group_id",
+      key: "group_id",
+      width: 300,
+      render: (session: string) => <SessionCell session={session} name={names[session]} />,
     },
     { title: "成员", dataIndex: "user_id", key: "user_id" },
     { title: "群昵称", dataIndex: "sender_name", key: "sender_name" },
@@ -288,7 +289,7 @@ export function ForbiddenLogsView() {
   return (
     <div>
       <Card title="违禁日志" variant="borderless">
-        <p className="hint">命中后才记。列表不看原文，点开一条才加载文本、卡片和图。群名读群名映射，群昵称是命中时存下来的，旧日志可以用「回补群昵称」按当前群成员资料补一次。本群名单只对该群生效，全局名单对所有群生效，拉黑不踢人。飞书 webhook 不在这页。</p>
+        <p className="hint">命中后才记。列表不看原文，点开一条才加载文本、卡片和图。会话名称来自 AstrBot，群昵称是命中时存下来的，旧日志可以用「回补群昵称」按当前群成员资料补一次。本群名单只对该群生效，全局名单对所有群生效，拉黑不踢人。飞书 webhook 不在这页。</p>
         <Space wrap style={{ marginBottom: 16 }}>
           <Input style={{ width: 220 }} placeholder="群会话 ID" value={groupId} onChange={(event) => setGroupId(event.target.value)} />
           <Input style={{ width: 160 }} placeholder="成员 QQ" value={userId} onChange={(event) => setUserId(event.target.value)} />
@@ -322,8 +323,7 @@ export function ForbiddenLogsView() {
       <Drawer title={detail ? "日志 #" + detail.id : "日志"} open={Boolean(detail)} width={480} onClose={() => setDetail(null)}>
         {detail ? (
           <div>
-            <Typography.Paragraph>群：{detail.group_id}</Typography.Paragraph>
-            <Typography.Paragraph>名称：{names[String(detail.group_id)] || String(detail.group_id)}</Typography.Paragraph>
+            <SessionCell session={detail.group_id} name={names[detail.group_id]} />
             <Typography.Paragraph>成员：{detail.user_id}</Typography.Paragraph>
             <Typography.Paragraph>群昵称：{detail.sender_name || ""}</Typography.Paragraph>
             <Typography.Paragraph>原因：{detail.reason_text}</Typography.Paragraph>
